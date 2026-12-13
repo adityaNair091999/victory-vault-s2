@@ -1275,6 +1275,88 @@ const APP = (() => {
         return html;
     }
 
+    // --------------------------------------------------------
+    // Bracket tree: QF | SF | Final | SF | QF with connector lines.
+    // Takes normalised rounds (see toTreeFromProjected / toTreeFromReal):
+    //   [{label,event,matches:[{a,b,note}]}] x3 for an 8-team bracket,
+    //   side = {name,sub,seed,pts,state:'win'|'lose'|null,ph:'placeholder text'}
+    // --------------------------------------------------------
+    function renderBracketTree(rounds, icon) {
+        const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+        const side = s => {
+            if (!s || s.ph) return `<div class="bk-team ph"><span class="bk-seed tbd">?</span><div class="bk-who"><span class="bk-name">${esc(s ? s.ph : 'TBD')}</span></div></div>`;
+            return `<div class="bk-team ${s.state || ''}">
+                <span class="bk-seed ${s.seed ? '' : 'tbd'}">${s.seed || '·'}</span>
+                <div class="bk-who"><span class="bk-name">${esc(s.name)}</span><span class="bk-sub">${s.seed ? `Seed ${s.seed} · ` : ''}${esc(s.sub)}</span></div>
+                ${s.pts != null ? `<span class="bk-pts">${s.pts}</span>` : ''}
+            </div>`;
+        };
+        const match = m => `<div class="bk-match">${side(m.a)}${side(m.b)}${m.note ? `<div class="bk-note">${esc(m.note)}</div>` : ''}</div>`;
+        const slots = ms => ms.map(m => `<div class="bk-slot">${match(m)}</div>`).join('');
+        const [qf, sf, fin] = rounds;
+        const head = (cls, r) => `<div class="bk-head ${cls}"><b>${esc(r.label)}</b><span>GW${r.event}</span></div>`;
+        return `<div class="bk-scroll"><div class="bk">
+            ${head('', qf)}${head('', sf)}${head('final', fin)}${head('', sf)}${head('', qf)}
+            <div class="bk-col l r1">${slots(qf.matches.slice(0, 2))}</div>
+            <div class="bk-col l r2">${slots(sf.matches.slice(0, 1))}</div>
+            <div class="bk-col f"><div class="bk-trophy">${icon}</div>${match(fin.matches[0])}</div>
+            <div class="bk-col r r2">${slots(sf.matches.slice(1, 2))}</div>
+            <div class="bk-col r r1">${slots(qf.matches.slice(2, 4))}</div>
+        </div></div>`;
+    }
+
+    // Projected bracket (from COMPETITIONS.buildProjectedBracket) -> tree rounds.
+    function toTreeFromProjected(rounds) {
+        const s = t => t ? { name: t.playerName, sub: t.entryName, seed: t.seed } : null;
+        return rounds.map(r => ({
+            label: r.label, event: r.event,
+            matches: r.matches.map(m => ({
+                a: m.a ? s(m.a) : { ph: m.aLabel },
+                b: m.b ? s(m.b) : { ph: m.bLabel },
+            })),
+        }));
+    }
+
+    // Real bracket (from computeKnockout) -> tree rounds. Rounds the engine has
+    // not reached yet are filled with "Winner of ..." placeholders.
+    function toTreeFromReal(bracketRounds, koGWs, seedOf) {
+        const names = ['Quarter-Final', 'Semi-Final', 'Final'], counts = [4, 2, 1], tag = ['QF', 'SF', 'F'];
+        const out = [];
+        for (let r = 0; r < 3; r++) {
+            const src = bracketRounds[r];
+            const matches = [];
+            for (let i = 0; i < counts[r]; i++) {
+                const m = src && src.matches[i];
+                if (!m) {
+                    const p = tag[r - 1];
+                    matches.push({ a: { ph: `Winner ${p}${2 * i + 1}` }, b: { ph: `Winner ${p}${2 * i + 2}` } });
+                    continue;
+                }
+                const shown = m.winner || (m.entry1Points > 0 || m.entry2Points > 0);
+                const mk = (id, nm, team, pts) => ({
+                    name: nm, sub: team, seed: seedOf ? seedOf(id) : null,
+                    pts: shown ? pts : null,
+                    state: m.winner ? (m.winner === id ? 'win' : 'lose') : null,
+                });
+                matches.push({
+                    a: mk(m.entry1, m.entry1PlayerName || m.entry1Name, m.entry1Name, m.entry1Points),
+                    b: mk(m.entry2, m.entry2PlayerName || m.entry2Name, m.entry2Name, m.entry2Points),
+                    note: m.tiebreak ? 'Decided on tie-breaker' : null,
+                });
+            }
+            out.push({ label: names[r], event: src ? src.event : koGWs[r], matches });
+        }
+        return out;
+    }
+
+    // Use the tree for a standard 8-team bracket; otherwise fall back to the list.
+    function renderBracket(bracketRounds, koGWs, icon, seedOf) {
+        if (bracketRounds.length && bracketRounds[0].matches.length === 4 && !bracketRounds[0].matches.some(m => m.isBye)) {
+            return renderBracketTree(toTreeFromReal(bracketRounds, koGWs, seedOf), icon);
+        }
+        return `<div class="cup-bracket">${renderKnockoutRounds(bracketRounds, icon)}</div>`;
+    }
+
     // Champion banner shown once a bracket has a winner.
     function championBanner(entryId, label) {
         const p = appData.players.find(x => x.entry === entryId);
@@ -1345,7 +1427,10 @@ const APP = (() => {
 
         html += `<div class="winners-section-header">Knockout Phase</div>`;
         if (ch.bracket) {
-            html += `<div class="cup-bracket">${renderKnockoutRounds(ch.bracket.rounds, '🏆')}</div>`;
+            html += renderBracket(ch.bracket.rounds, CONFIG.CHAMPIONS.KO_ROUNDS, '🏆', e => { const i = ch.table.findIndex(t => t.entry === e); return i >= 0 && i < ch.advance ? i + 1 : null; });
+        } else if (ch.projectedBracket) {
+            html += `<p class="section-sub" style="margin:-4px 0 8px">⚠️ Projected from the current top ${ch.advance} — not final. The real bracket is seeded once the league phase concludes after GW${ch.leaguePhaseEnd}.</p>`;
+            html += renderBracketTree(toTreeFromProjected(ch.projectedBracket.rounds), '🏆');
         } else {
             html += `<div class="empty-state"><span class="empty-icon">⚔️</span><p>The knockout bracket is seeded once the league phase concludes after GW${ch.leaguePhaseEnd}.</p></div>`;
         }
@@ -1457,7 +1542,7 @@ const APP = (() => {
 
         html += `<div class="winners-section-header">Knockout Phase</div>`;
         if (wc.bracket) {
-            html += `<div class="cup-bracket">${renderKnockoutRounds(wc.bracket.rounds, '🌍')}</div>`;
+            html += renderBracket(wc.bracket.rounds, CONFIG.WORLDCUP.KO_ROUNDS, '🌍', null);
         } else {
             html += `<div class="empty-state"><span class="empty-icon">⚔️</span><p>The knockout bracket is seeded once the group stage concludes after GW${wc.groupEnd}.</p></div>`;
         }
