@@ -383,6 +383,28 @@ const COMPETITIONS = (() => {
         return pairs;
     }
 
+    // Projected 8-team bracket from the current top 8 (rows are seed 1..8).
+    // Same pairing order as bracketPairsFromSeeds; later rounds are placeholders.
+    function buildProjectedBracket(topRows, koGWs) {
+        const side = (seed) => {
+            const r = topRows[seed - 1];
+            return { seed, entry: r.entry, playerName: r.playerName, entryName: r.entryName };
+        };
+        const qf = [[1, 8], [4, 5], [3, 6], [2, 7]].map(([a, b]) => ({ a: side(a), b: side(b) }));
+        return {
+            rounds: [
+                { label: 'Quarter-Final', event: koGWs[0], matches: qf },
+                { label: 'Semi-Final', event: koGWs[1], matches: [
+                    { aLabel: 'Winner QF1 (1 v 8)', bLabel: 'Winner QF2 (4 v 5)' },
+                    { aLabel: 'Winner QF3 (3 v 6)', bLabel: 'Winner QF4 (2 v 7)' },
+                ] },
+                { label: 'Final', event: koGWs[2], matches: [
+                    { aLabel: 'Winner SF1', bLabel: 'Winner SF2' },
+                ] },
+            ],
+        };
+    }
+
     // Rank an H2H standings payload; tie-break by overall season points.
     function rankH2H(h2h, seasonPtsByEntry) {
         const results = (h2h && h2h.standings && h2h.standings.results) || [];
@@ -453,6 +475,13 @@ const COMPETITIONS = (() => {
                 { pairings, roundGWs: cfg.KO_ROUNDS, playerMap, lastFinished }, resolver);
         }
 
+        // Before the league phase ends, project the bracket from the current
+        // top 8 so the knockout can be previewed. Purely informational.
+        let projectedBracket = null;
+        if (!leaguePhaseDone && table.length >= cfg.ADVANCE) {
+            projectedBracket = buildProjectedBracket(table.slice(0, cfg.ADVANCE), cfg.KO_ROUNDS);
+        }
+
         return {
             hasData: !!(data.championsH2H && data.championsH2H.standings),
             table,
@@ -462,6 +491,7 @@ const COMPETITIONS = (() => {
             leaguePhaseDone,
             advance: cfg.ADVANCE,
             bracket,
+            projectedBracket,
             prizeWinner: CONFIG.PRIZES.CHAMPIONS.WINNER,
             prizeRunner: CONFIG.PRIZES.CHAMPIONS.RUNNER,
         };
