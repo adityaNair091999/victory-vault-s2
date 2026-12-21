@@ -430,7 +430,20 @@ const COMPETITIONS = (() => {
         const lastFinished = data.lastFinishedGW;
         const seasonPtsByEntry = {};
         const playerMap = {};
-        data.players.forEach(p => { seasonPtsByEntry[p.entry] = p.total; playerMap[p.entry] = p; });
+        // Tie-break = overall season points. Once the league phase is over, freeze
+        // it at the end of the league phase (net of transfer hits) so later gameweeks
+        // (e.g. live GW16) cannot reorder the seeding. While it is still running,
+        // use the live total.
+        const leagueDone = lastFinished >= cfg.H2H.end;
+        const pointsThroughLeaguePhase = p => {
+            let s = 0;
+            for (let gw = 1; gw <= cfg.H2H.end; gw++) s += getNetScore(p.gwHistory[gw]);
+            return s;
+        };
+        data.players.forEach(p => {
+            seasonPtsByEntry[p.entry] = leagueDone ? pointsThroughLeaguePhase(p) : p.total;
+            playerMap[p.entry] = p;
+        });
 
         const table = rankH2H(data.championsH2H, seasonPtsByEntry);
         table.forEach((t, i) => { t.rank = i + 1; });
