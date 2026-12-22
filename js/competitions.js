@@ -405,6 +405,35 @@ const COMPETITIONS = (() => {
         };
     }
 
+    // Recreate an H2H standings payload from match results in [start, end].
+    // Returns null unless every manager has a result for every gameweek, so a
+    // partial fetch never produces a wrong table.
+    function standingsFromMatches(h2h, matches, { start, end }) {
+        const current = (h2h && h2h.standings && h2h.standings.results) || [];
+        const rows = {};
+        current.forEach(r => {
+            rows[r.entry] = { entry: r.entry, entry_name: r.entry_name, player_name: r.player_name,
+                matches_played: 0, matches_won: 0, matches_drawn: 0, matches_lost: 0, points_for: 0, total: 0 };
+        });
+        const add = (entry, own, other) => {
+            const r = rows[entry];
+            if (!r) return;
+            r.matches_played++;
+            r.points_for += own;
+            if (own > other) { r.matches_won++; r.total += 3; }
+            else if (own === other) { r.matches_drawn++; r.total += 1; }
+            else r.matches_lost++;
+        };
+        for (const m of (matches || [])) {
+            if (m.is_knockout || m.event < start || m.event > end) continue;
+            add(m.entry_1_entry, m.entry_1_points, m.entry_2_points);
+            add(m.entry_2_entry, m.entry_2_points, m.entry_1_points);
+        }
+        const results = Object.values(rows);
+        const complete = results.length > 0 && results.every(r => r.matches_played === end - start + 1);
+        return complete ? { standings: { results } } : null;
+    }
+
     // Rank an H2H standings payload; tie-break by overall season points.
     function rankH2H(h2h, seasonPtsByEntry) {
         const results = (h2h && h2h.standings && h2h.standings.results) || [];
@@ -445,7 +474,13 @@ const COMPETITIONS = (() => {
             playerMap[p.entry] = p;
         });
 
-        const table = rankH2H(data.championsH2H, seasonPtsByEntry);
+        // The FPL H2H league keeps playing after the league phase (GW16+), so its
+        // standings cannot be used once the phase is over. Rebuild the table from
+        // the league-phase matches only.
+        const standings = leagueDone
+            ? standingsFromMatches(data.championsH2H, data.championsMatches, cfg.H2H)
+            : data.championsH2H;
+        const table = rankH2H(standings, seasonPtsByEntry);
         table.forEach((t, i) => { t.rank = i + 1; });
 
         // League-phase fixtures, grouped by gameweek. For the current live GW the
@@ -496,7 +531,7 @@ const COMPETITIONS = (() => {
         }
 
         return {
-            hasData: !!(data.championsH2H && data.championsH2H.standings),
+            hasData: !!(standings && standings.standings),
             table,
             leagueFixtures,
             leaguePhaseStart: cfg.H2H.start,
