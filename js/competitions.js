@@ -678,7 +678,58 @@ const COMPETITIONS = (() => {
         };
     }
 
+    // --------------------------------------------------------
+    // 8. HONOURS — every prize that has actually been decided
+    // --------------------------------------------------------
+    function computeHonours(results, lastFinished) {
+        const { standings, monthly, lms, champions, worldcup, cup, highestGW } = results;
+        const awards = [];
+        const add = (entry, comp, label, icon, amount) => {
+            if (entry) awards.push({ entry, comp, label, icon, amount });
+        };
+        const seasonOver = lastFinished >= 38;
+
+        const knockout = (result, comp, label, icon) => {
+            const b = result && result.bracket;
+            if (!b || !b.champion) return;
+            add(b.champion, comp, `${label} winner`, icon, result.prizeWinner);
+            add(b.runnerUp, comp, `${label} runner-up`, '🥈', result.prizeRunner);
+        };
+        knockout(champions, 'champions', 'Champions League', '🏆');
+        knockout(worldcup, 'worldcup', 'World Cup', '🌍');
+
+        for (const mo of monthly) {
+            if (!mo.isComplete) continue;
+            for (const w of mo.winners) add(w.entry, 'monthly', `${mo.month} Monthly`, '📅', mo.prizePerWinner);
+        }
+
+        if (lms.isComplete && lms.winner) {
+            add(lms.winner.entry, 'lms', 'Last Man Standing winner', '💀', lms.prizeWinner);
+            if (lms.runnerUp) add(lms.runnerUp.entry, 'lms', 'Last Man Standing runner-up', '🥈', lms.prizeRunner);
+        }
+
+        // Season-long prizes are only paid once GW38 is in the books
+        if (seasonOver) {
+            for (const p of standings) {
+                if (p.prize) add(p.entry, 'standings', `Classic League #${p.rank}`, '👑', p.prize);
+            }
+            for (const w of highestGW.winners) add(w.entry, 'highestgw', 'Highest GW', '⚡', highestGW.prizePerWinner);
+            const final = cup.hasCup && cup.rounds[cup.rounds.length - 1];
+            if (final && final.matches.length === 1) add(final.matches[0].winner, 'cup', 'FA Cup winner', '🏅', cup.prize);
+        }
+
+        const byEntry = {};
+        for (const a of awards) {
+            const row = byEntry[a.entry] || (byEntry[a.entry] = { entry: a.entry, total: 0, awards: [] });
+            row.total += a.amount;
+            row.awards.push(a);
+        }
+        const money = Object.values(byEntry).sort((a, b) => b.total - a.total);
+        return { awards, money, byEntry };
+    }
+
     return {
+        computeHonours,
         computeSeasonStandings,
         computeMonthlyPrize,
         computeLastManStanding,

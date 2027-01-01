@@ -144,6 +144,7 @@ const APP = (() => {
             computed.worldcup = await COMPETITIONS.computeWorldCup(appData, FPL_API.getEntryPicks, FPL_API.getLiveData);
             computed.cup = COMPETITIONS.computeFPLCup(appData);
             computed.highestGW = COMPETITIONS.computeHighestGWScore(appData);
+            computed.honours = COMPETITIONS.computeHonours(computed, appData.lastFinishedGW);
 
             // Update timestamp
             const now = new Date();
@@ -226,6 +227,102 @@ const APP = (() => {
     // --------------------------------------------------------
     // OVERVIEW TAB
     // --------------------------------------------------------
+    // --------------------------------------------------------
+    // HONOURS (trophy cabinet, money won, winner badges)
+    // --------------------------------------------------------
+    const money = n => `$${Number.isInteger(n) ? n.toLocaleString() : n.toFixed(2)}`;
+    const managerName = entry => (appData.players.find(p => p.entry === entry) || {}).playerName || '—';
+
+    function winnerBadges(entry) {
+        const row = computed.honours.byEntry[entry];
+        if (!row) return '';
+        return row.awards.map(a => `<span class="cc-badge" title="${a.label} · ${money(a.amount)}">${a.icon}</span>`).join('');
+    }
+
+    function renderTrophyCabinet() {
+        const { monthly, lms, champions, worldcup, highestGW, standings, honours } = computed;
+        const last = appData.lastFinishedGW;
+        const won = comp => honours.awards.filter(a => a.comp === comp);
+        const card = (tab, icon, title, state, lead, sub) => `
+            <div class="cc-comp cc-trophy ${state}" data-tab="${tab}">
+                <div class="cc-trophy-icon">${icon}</div>
+                <div class="cc-k">${title}</div>
+                <div class="cc-trophy-name">${lead}</div>
+                <div class="cc-trophy-sub">${sub}</div>
+            </div>`;
+        const decided = (tab, icon, title, fallback) => {
+            const [first, second] = won(tab);
+            if (!first) return fallback;
+            return card(tab, icon, title, 'decided', managerName(first.entry),
+                `${money(first.amount)}${second ? ` · Runner-up ${managerName(second.entry)} ${money(second.amount)}` : ''}`);
+        };
+
+        const paidMonths = monthly.filter(m => m.isComplete);
+        const lastMonth = paidMonths[paidMonths.length - 1];
+        const cards = [
+            decided('champions', '🏆', 'Champions League',
+                card('champions', '🏆', 'Champions League', 'open', 'To be decided', `Final GW${CONFIG.CHAMPIONS.KO_ROUNDS[2]}`)),
+            lastMonth
+                ? card('monthly', '📅', `Monthly · ${lastMonth.month}`, 'decided', lastMonth.winners.map(w => w.playerName).join(' & '),
+                    `${money(lastMonth.prizePerWinner)}${lastMonth.winners.length > 1 ? ' each' : ''} · ${paidMonths.length} of ${monthly.length} months decided`)
+                : card('monthly', '📅', 'Monthly Prize', 'open', 'To be decided', 'First month still open'),
+            decided('lms', '💀', 'Last Man Standing',
+                card('lms', '💀', 'Last Man Standing', 'open', `${lms.alive.length} still alive`, `Ends GW${lms.endGW}`)),
+            decided('worldcup', '🌍', 'World Cup',
+                card('worldcup', '🌍', 'World Cup', 'open', last < CONFIG.WORLDCUP.GROUPS.start ? `Starts GW${CONFIG.WORLDCUP.GROUPS.start}` : 'In progress',
+                    `Final GW${CONFIG.WORLDCUP.KO_ROUNDS[2]}`)),
+            decided('cup', '🏅', 'FA Cup', card('cup', '🏅', 'FA Cup', 'open', 'Not decided', 'GW34–38')),
+            decided('highestgw', '⚡', 'Highest GW',
+                card('highestgw', '⚡', 'Highest GW', 'open', highestGW.winners.map(w => w.playerName).join(' & ') || 'To be decided',
+                    highestGW.bestScore ? `${highestGW.bestScore} pts to beat` : 'Paid after GW38')),
+            decided('standings', '👑', 'Classic League',
+                card('standings', '👑', 'Classic League', 'open', standings[0] ? standings[0].playerName : '—', 'Leading · paid after GW38')),
+        ];
+
+        return `
+        <section>
+            <div class="cc-head"><h2>Trophy Cabinet</h2><span class="cc-hint">Gold cards are decided, the rest are still up for grabs</span></div>
+            <div class="cc-cabinet">${cards.join('')}</div>
+        </section>`;
+    }
+
+    function renderMoneyBoard() {
+        const rows = computed.honours.money;
+        if (!rows.length) return '';
+        const paid = rows.reduce((sum, r) => sum + r.total, 0);
+        let rank = 0;
+        return `
+        <section>
+            <div class="cc-head"><h2>Money Won</h2><span class="cc-hint">${money(paid)} of ${money(totalPrizePool())} decided so far</span></div>
+            <div class="cc-card cc-tablewrap">
+                <table class="cc-tbl num cc-money">
+                    <thead><tr><th>#</th><th class="cc-team">Manager</th><th class="cc-team">Won for</th><th>Total</th></tr></thead>
+                    <tbody>
+                        ${rows.map((r, i) => {
+                            if (i === 0 || r.total !== rows[i - 1].total) rank = i + 1;
+                            return `
+                        <tr>
+                            <td class="cc-rk">${rank}</td>
+                            <td class="cc-team">${managerName(r.entry)}</td>
+                            <td class="cc-team cc-dim">${r.awards.map(a => `${a.icon} ${a.label}`).join(', ')}</td>
+                            <td class="cc-ptc">${money(r.total)}</td>
+                        </tr>`;
+                        }).join('')}
+                    </tbody>
+                </table>
+            </div>
+        </section>`;
+    }
+
+    // Headline strip for the most recent knockout winner
+    function renderWinnerBanner() {
+        for (const [result, label] of [[computed.worldcup, 'World Cup'], [computed.champions, 'Champions League']]) {
+            const b = result && result.bracket;
+            if (b && b.champion) return championBanner(b.champion, `${label} Winner · ${money(result.prizeWinner)}`);
+        }
+        return '';
+    }
+
     function renderOverview(container) {
         const s = computed.standings;
         const m = computed.monthly;
@@ -269,6 +366,7 @@ const APP = (() => {
         const initials = name => (name || '?').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
         const monthsDecided = m.filter(mo => mo.isComplete).length;
         const chLeader = ch.table && ch.table[0];
+        const chChampion = ch.bracket && ch.bracket.champion;
         const chInLeaguePhase = gw <= ch.leaguePhaseEnd;
 
         // ---- Bento competition cards ----
@@ -281,7 +379,7 @@ const APP = (() => {
             },
             {
                 name: 'Champions League', prize: '$225',
-                lead: ch.leaguePhaseDone ? `<b>Knockouts</b>` : `<b>League phase</b>`,
+                lead: chChampion ? `<b>🏆 ${managerName(chChampion)}</b>` : ch.leaguePhaseDone ? `<b>Knockouts</b>` : `<b>League phase</b>`,
                 sub: `GW${ch.leaguePhaseStart}–${ch.leaguePhaseEnd} · top ${ch.advance} advance`,
                 chip: (isLiveGW && chInLeaguePhase) ? '<span class="cc-chip live">Live H2H</span>' : '<span class="cc-chip mute">GW1–15</span>',
             },
@@ -334,6 +432,8 @@ const APP = (() => {
             </div>
         </section>`;
 
+        html += renderWinnerBanner();
+
         // Right Now
         html += `
         <section>
@@ -356,6 +456,8 @@ const APP = (() => {
             </div>
         </section>`;
 
+        html += renderTrophyCabinet();
+
         // Overall standings (classic league)
         html += `
         <section>
@@ -367,7 +469,7 @@ const APP = (() => {
                         ${s.map(p => `
                         <tr class="${p.rank <= 3 ? 'qual' : ''}">
                             <td class="cc-rk">${p.rank}</td>
-                            <td class="cc-team">${p.playerName}</td>
+                            <td class="cc-team">${p.playerName}${winnerBadges(p.entry)}</td>
                             <td class="cc-team cc-dim">${p.entryName}</td>
                             <td>${p.eventTotal || 0}</td>
                             <td class="cc-ptc">${p.total}</td>
@@ -377,6 +479,8 @@ const APP = (() => {
                 </table>
             </div>
         </section>`;
+
+        html += renderMoneyBoard();
 
         // Competitions bento
         html += `
@@ -393,30 +497,6 @@ const APP = (() => {
                 </div>`).join('')}
             </div>
         </section>`;
-
-        // Champions League table (standings only — fixtures live on the CL tab)
-        if (ch.hasData) {
-            const chTop = ch.table || [];
-            html += `
-            <section>
-                <div class="cc-head"><h2>Champions League Table</h2><span class="cc-hint">Top ${ch.advance} advance · GW${ch.leaguePhaseStart}–${ch.leaguePhaseEnd}</span></div>
-                <div class="cc-card cc-tablewrap">
-                    <table class="cc-tbl num">
-                        <thead><tr><th>#</th><th class="cc-team">Manager</th><th class="cc-team">Team</th><th>P</th><th>W</th><th>D</th><th>L</th><th>Pts</th></tr></thead>
-                        <tbody>
-                            ${chTop.map(r => `
-                            <tr class="${r.rank <= ch.advance ? 'qual' : ''}">
-                                <td class="cc-rk">${r.rank}</td>
-                                <td class="cc-team">${r.playerName}</td>
-                                <td class="cc-team cc-dim">${r.entryName}</td>
-                                <td>${r.played || 0}</td><td>${r.won || 0}</td><td>${r.drawn || 0}</td><td>${r.lost || 0}</td>
-                                <td class="cc-ptc">${r.h2hPoints || 0}</td>
-                            </tr>`).join('')}
-                        </tbody>
-                    </table>
-                </div>
-            </section>`;
-        }
 
         html += `</div>`;
         container.innerHTML = html;

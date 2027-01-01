@@ -3373,3 +3373,14 @@ body { background-image: none; }   /* drop legacy green/gold glows on true black
     border: 0;
     background: #fff;
 }
+
+/* Trophy cabinet, money board and winner badges */
+.cc-cabinet { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.cc-comp.cc-trophy { gap: 6px; }
+.cc-trophy-icon { font-size: 1.8rem; line-height: 1; }
+.cc-trophy-name { font-family: "Archivo", sans-serif; font-weight: 800; font-size: 15px; }
+.cc-trophy-sub { font-size: 12px; color: var(--ink-faint); }
+.cc-comp.cc-trophy.decided { border-color: var(--gold); background: linear-gradient(160deg, var(--gold-glow), var(--surface) 70%); }
+.cc-trophy.open .cc-trophy-icon { filter: grayscale(1); opacity: .5; }
+.cc-badge { margin-left: 5px; cursor: help; }
+.cc-money td.cc-team, .cc-money th.cc-team { white-space: normal; }
